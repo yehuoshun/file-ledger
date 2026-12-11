@@ -6,7 +6,6 @@ package main
 import (
 	"context"
 	"embed"
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log"
@@ -19,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"file-ledger/internal/api"
+	"file-ledger/internal/config"
 	"file-ledger/internal/db"
 	"file-ledger/internal/logx"
 	"file-ledger/internal/registry"
@@ -28,75 +28,16 @@ import (
 //go:embed web/dist
 var webFS embed.FS
 
-// DatabaseConfig 数据库连接配置（本机 PgSQL）
-type DatabaseConfig struct {
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	User     string `json:"user"`
-	Password string `json:"password"`
-	DBName   string `json:"dbname"`
-}
-
-// Config 运行配置
-type Config struct {
-	Host         string         `json:"host"`
-	Port         int            `json:"port"`
-	DefaultDrive string         `json:"default_drive"`
-	ThumbCache   string         `json:"thumb_cache"`
-	Database     DatabaseConfig `json:"database"`
-}
-
-func defaultConfig() Config {
-	return Config{
-		Host:         "127.0.0.1",
-		Port:         18765,
-		DefaultDrive: "Z:",
-		ThumbCache:   "data/thumbs",
-		Database: DatabaseConfig{
-			Host:     "127.0.0.1",
-			Port:     5432,
-			User:     "postgres",
-			Password: "root",
-			DBName:   "file_ledger",
-		},
-	}
-}
-
-func loadConfig() (Config, error) {
-	cfg := defaultConfig()
-	path := "config.json"
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			raw, _ := json.MarshalIndent(cfg, "", "  ")
-			if werr := os.WriteFile(path, raw, 0o644); werr != nil {
-				return cfg, fmt.Errorf("写默认配置失败: %w", werr)
-			}
-			return cfg, nil
-		}
-		return cfg, fmt.Errorf("读配置失败: %w", err)
-	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return cfg, fmt.Errorf("解析配置失败: %w", err)
-	}
-	return cfg, nil
-}
-
-// connString 拼接 pgx 连接串
-func (d DatabaseConfig) connString() string {
-	return fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s sslmode=disable",
-		d.Host, d.Port, d.User, d.Password, d.DBName)
-}
-
 func main() {
 	if exe, err := os.Executable(); err == nil {
 		_ = os.Chdir(filepath.Dir(exe))
 	}
 
-	cfg, err := loadConfig()
+	cfgStore, err := config.Load("config.json")
 	if err != nil {
 		log.Fatal(err)
 	}
+	cfg := cfgStore.Get()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -109,7 +50,7 @@ func main() {
 	}
 
 	// 2. 连接业务库 + 初始化表结构（幂等）
-	rawConn, err := pgx.Connect(ctx, cfg.Database.connString())
+	rawConn, err := pgx.Connect(ctx, cfg.Database.ConnString())
 	if err != nil {
 		log.Fatalf("连接数据库 %s 失败: %v", cfg.Database.DBName, err)
 	}
@@ -129,6 +70,7 @@ func main() {
 	api.RegisterTagRoutes(mux, tagStore)             // 标签字典（由数据库管理）
 	api.RegisterRegistryRoutes(mux, store, tagStore) // 条目保存时自动登记标签
 	api.RegisterFSRoutes(mux)                        // 步骤4 目录浏览（只读）
+	api.RegisterConfigRoutes(mux, cfgStore)          // 设置页：配置读取/保存（GET/PUT /api/config）
 	mux.Handle("/", SPAHandler())
 
 	// 请求日志中间件（只记 /api/*）
