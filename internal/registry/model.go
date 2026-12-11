@@ -42,8 +42,9 @@ type FolderRef struct {
 
 // 错误定义
 var (
-	ErrNotFound   = errors.New("条目不存在")
-	ErrAliasTaken = errors.New("别名已存在")
+	ErrNotFound       = errors.New("条目不存在")
+	ErrAliasTaken     = errors.New("别名已存在")
+	ErrParentNotFound = errors.New("父条目不存在")
 )
 
 // Validate 业务校验：别名必填唯一（唯一由 DB 约束兜底）、路径数组非空、每项类型合法且路径非空。
@@ -52,6 +53,16 @@ func (e *Entry) Validate() error {
 	e.Alias = strings.TrimSpace(e.Alias)
 	if e.Alias == "" {
 		return fmt.Errorf("别名不能为空")
+	}
+
+	// parentId 空串等同顶层（NULL）：GET 列表已按此口径，写入也统一，避免空串当 uuid 入库报错
+	if e.ParentID != nil {
+		parent := strings.TrimSpace(*e.ParentID)
+		if parent == "" {
+			e.ParentID = nil
+		} else {
+			e.ParentID = &parent
+		}
 	}
 
 	if !e.IsDir && len(e.Paths) == 0 {

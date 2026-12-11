@@ -12,6 +12,7 @@ import (
 
 	"file-ledger/internal/db"
 	"file-ledger/internal/logx"
+	"file-ledger/internal/uuidx"
 )
 
 var slog = logx.New("tag")
@@ -191,12 +192,20 @@ func (s *Store) nextColors(ctx context.Context) (string, string, error) {
 	return p[0], p[1], nil
 }
 
-// Update 改名/改色；改名时同一事务把 registry.tags 里的旧名替换为新名。
-// bg/fg 留空表示沿用旧配色，避免只改名的请求把颜色清掉。
+// Update 部分更新：改名 / 改色 / 两者都改。
+// name 为空 = 不改名（前端只改色时只传 bg/fg）；bg/fg 为空 = 沿用旧配色。
+// 改名时同一事务把 registry.tags 里的旧名替换为新名。
 func (s *Store) Update(ctx context.Context, id string, t *Tag) (*Tag, error) {
-	name, err := NormalizeName(t.Name)
-	if err != nil {
-		return nil, err
+	if !uuidx.IsUUIDText(id) {
+		return nil, ErrNotFound
+	}
+	// 名字可缺省（部分更新），给了就必须合法
+	name := strings.TrimSpace(t.Name)
+	if name != "" {
+		var err error
+		if name, err = NormalizeName(name); err != nil {
+			return nil, err
+		}
 	}
 	t.Name = name
 	t.BG = strings.TrimSpace(t.BG)
@@ -208,11 +217,14 @@ func (s *Store) Update(ctx context.Context, id string, t *Tag) (*Tag, error) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// 先取旧名与旧配色：改名要同步 registry.tags，空配色沿用旧值
+	// 先取旧名与旧配色：改名要同步 registry.tags，空字段沿用旧值
 	var oldName, oldBG, oldFG string
 	if err := tx.QueryRow(ctx,
 		"SELECT name, bg, fg FROM tag WHERE id = $1", id).Scan(&oldName, &oldBG, &oldFG); err != nil {
 		return nil, translateErr(err)
+	}
+	if t.Name == "" {
+		t.Name = oldName
 	}
 	if t.BG == "" {
 		t.BG = oldBG
@@ -246,6 +258,9 @@ func (s *Store) Update(ctx context.Context, id string, t *Tag) (*Tag, error) {
 
 // Delete 删除标签；同一事务里把该名字从所有 registry.tags 中剔除；不存在返回 ErrNotFound
 func (s *Store) Delete(ctx context.Context, id string) error {
+	if !uuidx.IsUUIDText(id) {
+		return ErrNotFound
+	}
 	tx, err := s.conn.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("开启事务失败: %w", err)

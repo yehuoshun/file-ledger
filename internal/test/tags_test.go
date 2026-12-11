@@ -96,10 +96,14 @@ func (m *mockTagStore) Create(_ context.Context, t *tag.Tag) (*tag.Tag, error) {
 	return &cp, nil
 }
 
+// Update 部分更新：name 为空 = 不改名，bg/fg 为空 = 沿用旧配色（与真库语义一致）
 func (m *mockTagStore) Update(_ context.Context, id string, t *tag.Tag) (*tag.Tag, error) {
 	old, ok := m.items[id]
 	if !ok {
 		return nil, tag.ErrNotFound
+	}
+	if t.Name == "" {
+		t.Name = old.Name
 	}
 	for _, exist := range m.items {
 		if exist.ID != id && exist.Name == t.Name {
@@ -430,6 +434,56 @@ func TestTagUpdate(t *testing.T) {
 
 	if msg := doJSONErr(t, "PUT", ts.URL+"/api/tags/not-exist", `{"name":"x"}`, http.StatusNotFound); msg != "标签不存在" {
 		t.Fatalf("404 响应 = %q, 期望 标签不存在", msg)
+	}
+}
+
+// TestTagUpdatePartial PUT 是部分更新：只传 bg/fg 改色成功，只传 name 改名且保留配色
+func TestTagUpdatePartial(t *testing.T) {
+	store := newMockTagStore()
+	created, err := store.Create(context.Background(), &tag.Tag{Name: "工作", BG: "#d4eaff", FG: "#1565c0"})
+	if err != nil {
+		t.Fatalf("预置标签失败: %v", err)
+	}
+	ts := setupTags(t, store)
+
+	// 只改色（前端 recolorTag 的真实请求）：不能因为缺 name 被 400
+	resp := doJSON(t, "PUT", ts.URL+"/api/tags/"+created.ID, `{"bg":"#fae3c8","fg":"#b35d0a"}`)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("只改色 PUT = %d, 期望 200", resp.StatusCode)
+	}
+	var recolored tag.Tag
+	if err := json.NewDecoder(resp.Body).Decode(&recolored); err != nil {
+		t.Fatalf("解析改色响应失败: %v", err)
+	}
+	if recolored.Name != "工作" || recolored.BG != "#fae3c8" || recolored.FG != "#b35d0a" {
+		t.Fatalf("改色后 = %+v, 期望名字不变、颜色更新", recolored)
+	}
+
+	// 只改名：配色沿用旧值
+	resp = doJSON(t, "PUT", ts.URL+"/api/tags/"+created.ID, `{"name":"上班"}`)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("只改名 PUT = %d, 期望 200", resp.StatusCode)
+	}
+	var renamed tag.Tag
+	if err := json.NewDecoder(resp.Body).Decode(&renamed); err != nil {
+		t.Fatalf("解析改名响应失败: %v", err)
+	}
+	if renamed.Name != "上班" || renamed.BG != "#fae3c8" || renamed.FG != "#b35d0a" {
+		t.Fatalf("改名后 = %+v, 期望新名字、旧配色", renamed)
+	}
+}
+
+// TestTagNonUUIDID 非 UUID 的路径 id 按「不存在」处理：PUT/DELETE → 404，而不是 500
+func TestTagNonUUIDID(t *testing.T) {
+	ts := setupTags(t, newMockTagStore())
+
+	if msg := doJSONErr(t, "PUT", ts.URL+"/api/tags/not-a-uuid", `{"name":"x"}`, http.StatusNotFound); msg != "标签不存在" {
+		t.Fatalf("PUT 非 UUID id = %q, 期望 标签不存在", msg)
+	}
+	if msg := doJSONErr(t, "DELETE", ts.URL+"/api/tags/not-a-uuid", "", http.StatusNotFound); msg != "标签不存在" {
+		t.Fatalf("DELETE 非 UUID id = %q, 期望 标签不存在", msg)
 	}
 }
 

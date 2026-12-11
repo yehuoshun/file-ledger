@@ -13,6 +13,7 @@ import (
 
 	"file-ledger/internal/db"
 	"file-ledger/internal/logx"
+	"file-ledger/internal/uuidx"
 )
 
 var slog = logx.New("registry")
@@ -104,6 +105,9 @@ func (s *Store) Create(ctx context.Context, e *Entry) (*Entry, error) {
 
 // Update 按 id 更新；返回更新后的条目；父条目必须存在
 func (s *Store) Update(ctx context.Context, id string, e *Entry) (*Entry, error) {
+	if !IsUUIDText(id) {
+		return nil, ErrNotFound
+	}
 	if err := s.checkParent(ctx, e.ParentID); err != nil {
 		return nil, err
 	}
@@ -133,6 +137,9 @@ func (s *Store) Update(ctx context.Context, id string, e *Entry) (*Entry, error)
 
 // Delete 按 id 删除；条目不存在返回 ErrNotFound
 func (s *Store) Delete(ctx context.Context, id string) error {
+	if !IsUUIDText(id) {
+		return ErrNotFound
+	}
 	tag, err := s.conn.Exec(ctx,
 		"DELETE FROM registry WHERE id=$1", id)
 	if err != nil {
@@ -153,10 +160,13 @@ func nullable(s *string) string {
 	return *s
 }
 
-// checkParent 父条目存在性校验（parentId 为空=顶层，跳过）
+// checkParent 父条目存在性校验（parentId 为空=顶层，跳过）；不存在返回 ErrParentNotFound
 func (s *Store) checkParent(ctx context.Context, parentID *string) error {
 	if parentID == nil || *parentID == "" {
 		return nil
+	}
+	if !IsUUIDText(*parentID) {
+		return ErrParentNotFound
 	}
 	var exists bool
 	if err := s.conn.QueryRow(ctx,
@@ -164,7 +174,7 @@ func (s *Store) checkParent(ctx context.Context, parentID *string) error {
 		return fmt.Errorf("校验父条目失败: %w", err)
 	}
 	if !exists {
-		return fmt.Errorf("父条目不存在")
+		return ErrParentNotFound
 	}
 	return nil
 }
@@ -201,38 +211,8 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 // escapeLike 把搜索词里的 LIKE 通配符转义成字面量
 func escapeLike(q string) string { return likeEscaper.Replace(q) }
 
-// isUUIDText 粗校验 UUID 文本（8-4-4-4-12 带连字符，或 32 位无连字符的十六进制）。
-// parent_id 是非空但格式非法的字符串时按「查不到」处理，不把它送进 SQL 触发 22P02 变 500。
-func isUUIDText(s string) bool {
-	hexOnly := func(c byte) bool {
-		return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
-	}
-	switch len(s) {
-	case 36:
-		for i := 0; i < len(s); i++ {
-			switch i {
-			case 8, 13, 18, 23:
-				if s[i] != '-' {
-					return false
-				}
-			default:
-				if !hexOnly(s[i]) {
-					return false
-				}
-			}
-		}
-		return true
-	case 32:
-		for i := 0; i < len(s); i++ {
-			if !hexOnly(s[i]) {
-				return false
-			}
-		}
-		return true
-	default:
-		return false
-	}
-}
+// IsUUIDText 粗校验 UUID 文本，见 internal/uuidx（保留本包别名，调用处读起来仍像 registry 自己的校验）
+func IsUUIDText(s string) bool { return uuidx.IsUUIDText(s) }
 
 // ListPaged 按父级/关键字/类型分页查询台账，返回当页数据与匹配总数。
 // 排序：文件夹优先，随后 alias 升序（alias 有唯一约束，分页顺序稳定）。
@@ -244,7 +224,7 @@ func (s *Store) ListPaged(ctx context.Context, p ListParams) ([]Entry, int, erro
 	if p.ParentID == nil || *p.ParentID == "" {
 		where = append(where, "parent_id IS NULL")
 	} else {
-		if !isUUIDText(*p.ParentID) {
+		if !IsUUIDText(*p.ParentID) {
 			return []Entry{}, 0, nil
 		}
 		args = append(args, *p.ParentID)

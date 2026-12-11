@@ -5,6 +5,7 @@ package test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,14 +19,47 @@ import (
 	"file-ledger/internal/registry"
 )
 
-// mockStore 内存版 RegistryStore（黑盒实现导出接口）
+// mockStore 内存版 RegistryStore（黑盒实现导出接口）。
+// 语义与真库对齐：id 为 UUID 形状、别名同一父级下唯一、父条目必须存在。
 type mockStore struct {
-	items map[string]registry.Entry
+	items map[string]registry.Entry // key = id
 	next  int
 }
 
 func newMockStore() *mockStore {
 	return &mockStore{items: map[string]registry.Entry{}}
+}
+
+// sameParent 两个 parentId 是否指向同一父级（nil 与空串都算顶层）
+func sameParent(a, b *string) bool {
+	norm := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	return norm(a) == norm(b)
+}
+
+// aliasTaken 同一父级下是否已有同名条目（excludeID 用于更新时排除自己）
+func (m *mockStore) aliasTaken(parentID *string, alias, excludeID string) bool {
+	for _, e := range m.items {
+		if e.ID != excludeID && e.Alias == alias && sameParent(e.ParentID, parentID) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkParent 父条目存在性（与真库 store.checkParent 同语义）
+func (m *mockStore) checkParent(parentID *string) error {
+	if parentID == nil || *parentID == "" {
+		return nil
+	}
+	if _, ok := m.items[*parentID]; !ok {
+		return registry.ErrParentNotFound
+	}
+	return nil
 }
 
 func (m *mockStore) List(_ context.Context) ([]registry.Entry, error) {
@@ -102,42 +136,41 @@ func (m *mockStore) ListFolders(_ context.Context) ([]registry.FolderRef, error)
 }
 
 func (m *mockStore) Create(_ context.Context, e *registry.Entry) (*registry.Entry, error) {
-	if _, exists := m.items[e.Alias]; exists {
+	if err := m.checkParent(e.ParentID); err != nil {
+		return nil, err
+	}
+	if m.aliasTaken(e.ParentID, e.Alias, "") {
 		return nil, registry.ErrAliasTaken
 	}
 	m.next++
-	e.ID = string(rune('a' + m.next))
-	m.items[e.Alias] = *e
+	e.ID = fmt.Sprintf("00000000-0000-7000-8000-%012d", m.next)
+	m.items[e.ID] = *e
 	cp := *e
 	return &cp, nil
 }
 
 func (m *mockStore) Update(_ context.Context, id string, e *registry.Entry) (*registry.Entry, error) {
-	for alias, item := range m.items {
-		if item.ID == id {
-			if alias != e.Alias {
-				if _, exists := m.items[e.Alias]; exists {
-					return nil, registry.ErrAliasTaken
-				}
-				delete(m.items, alias)
-			}
-			e.ID = id
-			m.items[e.Alias] = *e
-			cp := *e
-			return &cp, nil
-		}
+	if _, ok := m.items[id]; !ok {
+		return nil, registry.ErrNotFound
 	}
-	return nil, registry.ErrNotFound
+	if err := m.checkParent(e.ParentID); err != nil {
+		return nil, err
+	}
+	if m.aliasTaken(e.ParentID, e.Alias, id) {
+		return nil, registry.ErrAliasTaken
+	}
+	e.ID = id
+	m.items[id] = *e
+	cp := *e
+	return &cp, nil
 }
 
 func (m *mockStore) Delete(_ context.Context, id string) error {
-	for alias, item := range m.items {
-		if item.ID == id {
-			delete(m.items, alias)
-			return nil
-		}
+	if _, ok := m.items[id]; !ok {
+		return registry.ErrNotFound
 	}
-	return registry.ErrNotFound
+	delete(m.items, id)
+	return nil
 }
 
 // mockRegistrar 内存版 TagRegistrar：记录 Ensure 每次收到的标签名，便于断言归一结果
@@ -374,7 +407,67 @@ func TestEntrySaveEnsuresTags(t *testing.T) {
 	}
 }
 
-// TestRegistryListPaging 分页 + 排序：默认 limit 50，文件夹优先，其次 alias 升序
+// TestRegistryNonUUIDID 非 UUID 的路径 id 按「不存在」处理：PUT/DELETE → 404，而不是 500
+func TestRegistryNonUUIDID(t *testing.T) {
+	ts := setup(t, newMockStore())
+
+	if msg := doJSONErr(t, "PUT", ts.URL+"/api/registry/not-a-uuid",
+		`{"alias":"x","isDir":true,"paths":[]}`, http.StatusNotFound); msg != "条目不存在" {
+		t.Fatalf("PUT 非 UUID id = %q, 期望 条目不存在", msg)
+	}
+	if msg := doJSONErr(t, "DELETE", ts.URL+"/api/registry/not-a-uuid", "", http.StatusNotFound); msg != "条目不存在" {
+		t.Fatalf("DELETE 非 UUID id = %q, 期望 条目不存在", msg)
+	}
+}
+
+// parentId 空串等同顶层（201 且返回不带 parentId）
+func TestRegistryParentValidation(t *testing.T) {
+	ts := setup(t, newMockStore())
+
+	const ghost = "00000000-0000-7000-8000-000000000000"
+	if msg := doJSONErr(t, "POST", ts.URL+"/api/registry",
+		`{"alias":"orphan","isDir":true,"parentId":"`+ghost+`","paths":[]}`, http.StatusBadRequest); msg != "父条目不存在" {
+		t.Fatalf("POST 不存在父级 = %q, 期望 父条目不存在", msg)
+	}
+
+	folder := postEntry(t, ts.URL, `{"alias":"proj","isDir":true,"paths":[]}`)
+	if msg := doJSONErr(t, "PUT", ts.URL+"/api/registry/"+folder.ID,
+		`{"alias":"proj","isDir":true,"parentId":"`+ghost+`","paths":[]}`, http.StatusBadRequest); msg != "父条目不存在" {
+		t.Fatalf("PUT 不存在父级 = %q, 期望 父条目不存在", msg)
+	}
+
+	// 空串 = 顶层：201 且返回条目 parentId 为空（omitempty 不输出）
+	resp := doJSON(t, "POST", ts.URL+"/api/registry", `{"alias":"empty-parent","isDir":true,"parentId":"","paths":[]}`)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST parentId 空串 = %d, 期望 201", resp.StatusCode)
+	}
+	var created registry.Entry
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		t.Fatalf("解析新增响应失败: %v", err)
+	}
+	if created.ParentID != nil {
+		t.Fatalf("parentId 空串入库后 = %q, 期望顶层（nil）", *created.ParentID)
+	}
+}
+
+// TestRegistryAliasPerParent 别名同一父级下唯一：不同文件夹可同名，同一文件夹重名 409，顶层与子级互不影响
+func TestRegistryAliasPerParent(t *testing.T) {
+	ts := setup(t, newMockStore())
+
+	f1 := postEntry(t, ts.URL, `{"alias":"f1","isDir":true,"paths":[]}`)
+	f2 := postEntry(t, ts.URL, `{"alias":"f2","isDir":true,"paths":[]}`)
+
+	postEntry(t, ts.URL, `{"alias":"dup","isDir":true,"parentId":"`+f1.ID+`","paths":[]}`)
+	postEntry(t, ts.URL, `{"alias":"dup","isDir":true,"parentId":"`+f2.ID+`","paths":[]}`)
+	postEntry(t, ts.URL, `{"alias":"dup","isDir":true,"paths":[]}`) // 顶层同名不算冲突
+
+	if msg := doJSONErr(t, "POST", ts.URL+"/api/registry",
+		`{"alias":"dup","isDir":true,"parentId":"`+f1.ID+`","paths":[]}`, http.StatusConflict); msg != "别名已存在" {
+		t.Fatalf("同一父级重名 = %q, 期望 别名已存在", msg)
+	}
+}
+
 func TestRegistryListPaging(t *testing.T) {
 	ts := setup(t, newMockStore())
 

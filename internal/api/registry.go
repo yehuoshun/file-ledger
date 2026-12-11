@@ -225,6 +225,8 @@ func writeStoreErr(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
 		writeError(w, r, http.StatusNotFound, "条目不存在", nil)
+	case errors.Is(err, registry.ErrParentNotFound):
+		writeError(w, r, http.StatusBadRequest, "父条目不存在", nil)
 	case errors.Is(err, registry.ErrAliasTaken):
 		writeError(w, r, http.StatusConflict, "别名已存在", nil)
 	default:

@@ -21,7 +21,7 @@ func TestEscapeLike(t *testing.T) {
 	}
 }
 
-// TestIsUUIDText parent_id 的 UUID 粗校验：合法形式放行，脏值按「查不到」处理（不送进 SQL）
+// TestIsUUIDText parent_id / 路径 id 的 UUID 粗校验：合法形式放行，脏值按「查不到」处理（不送进 SQL）
 func TestIsUUIDText(t *testing.T) {
 	valid := []string{
 		"00000000-0000-7000-8000-000000000000",
@@ -29,8 +29,8 @@ func TestIsUUIDText(t *testing.T) {
 		"0193a9f011117abc8def0123456789ab",
 	}
 	for _, s := range valid {
-		if !isUUIDText(s) {
-			t.Fatalf("isUUIDText(%q) = false, 期望 true", s)
+		if !IsUUIDText(s) {
+			t.Fatalf("IsUUIDText(%q) = false, 期望 true", s)
 		}
 	}
 
@@ -44,8 +44,8 @@ func TestIsUUIDText(t *testing.T) {
 		"00000000-0000-7000-8000-00000000000g",
 	}
 	for _, s := range invalid {
-		if isUUIDText(s) {
-			t.Fatalf("isUUIDText(%q) = true, 期望 false", s)
+		if IsUUIDText(s) {
+			t.Fatalf("IsUUIDText(%q) = true, 期望 false", s)
 		}
 	}
 }

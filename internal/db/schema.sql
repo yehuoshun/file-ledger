@@ -30,6 +30,7 @@ $$;
 -- registry 台账表（字段与前端 web/src/views/Cloud.vue 对齐）
 -- paths: jsonb 数组 [{type: local|mount|virtual, path: string}]，多备份路径
 -- tags:  jsonb 字符串数组
+-- 别名唯一性：同一父级下唯一（不同文件夹可同名），唯一索引见下方迁移
 CREATE TABLE IF NOT EXISTS registry (
     id          uuid        NOT NULL DEFAULT uuid_generate_v7(),
     alias       text        NOT NULL,
@@ -42,12 +43,19 @@ CREATE TABLE IF NOT EXISTS registry (
     created_at  timestamptz NOT NULL DEFAULT now(),
     updated_at  timestamptz NOT NULL DEFAULT now(),
 
-    CONSTRAINT registry_pk PRIMARY KEY (id),
-    CONSTRAINT registry_alias_unique UNIQUE (alias)
+    CONSTRAINT registry_pk PRIMARY KEY (id)
 );
 
 -- 幂等迁移：老库补 parent_id（Windows 式文件夹树，根级为 NULL）
 ALTER TABLE registry ADD COLUMN IF NOT EXISTS parent_id uuid NULL REFERENCES registry(id) ON DELETE CASCADE;
+
+-- 幂等迁移（2026-12-12）：别名唯一性从「全局唯一」改为「同一父级下唯一」（老板 2026-12-11 定）。
+-- 先删旧约束/旧索引（老库可能只有约束，或只有索引），再建 (COALESCE(parent_id,'…0'), alias) 唯一索引：
+-- 顶层 parent_id 为 NULL，普通唯一索引不拦 NULL，用 COALESCE 归到全零 uuid 才能让顶层同名也冲突。
+ALTER TABLE registry DROP CONSTRAINT IF EXISTS registry_alias_unique;
+DROP INDEX IF EXISTS registry_alias_unique;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_registry_parent_alias
+    ON registry (COALESCE(parent_id, '00000000-0000-0000-0000-000000000000'::uuid), alias);
 
 CREATE INDEX IF NOT EXISTS idx_registry_alias ON registry (alias);
 CREATE INDEX IF NOT EXISTS idx_registry_tags ON registry USING gin (tags);
@@ -56,7 +64,7 @@ CREATE INDEX IF NOT EXISTS idx_registry_parent ON registry (parent_id);
 -- 字段注释（COMMENT ON 天然幂等，可重复执行）
 COMMENT ON TABLE registry IS '台账条目表（Windows 式文件夹树：parent_id 自引用）';
 COMMENT ON COLUMN registry.id IS '主键（UUID v7，服务端生成）';
-COMMENT ON COLUMN registry.alias IS '别名/名字，唯一';
+COMMENT ON COLUMN registry.alias IS '别名/名字，同一父级下唯一';
 COMMENT ON COLUMN registry.parent_id IS '父条目 id（虚拟文件夹层级，NULL=顶层；级联删除）';
 COMMENT ON COLUMN registry.is_dir IS '是否文件夹（false=文件）';
 COMMENT ON COLUMN registry.size IS '大小（人类可读文本，如 1.2 GB）';

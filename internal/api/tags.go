@@ -81,7 +81,7 @@ func RegisterTagRoutes(mux *http.ServeMux, store TagStore) {
 		if !decodeBody(w, r, &body) {
 			return
 		}
-		t, ok := parseTag(w, r, body)
+		t, ok := parseTag(w, r, body, false)
 		if !ok {
 			return
 		}
@@ -98,7 +98,7 @@ func RegisterTagRoutes(mux *http.ServeMux, store TagStore) {
 		if !decodeBody(w, r, &body) {
 			return
 		}
-		t, ok := parseTag(w, r, body)
+		t, ok := parseTag(w, r, body, true)
 		if !ok {
 			return
 		}
@@ -157,9 +157,14 @@ func splitTagNames(raw string) []string {
 	return out
 }
 
-// parseTag 校验并组装标签；名字为空/超 32 字符时已写好 400 响应
-func parseTag(w http.ResponseWriter, r *http.Request, body tagBody) (*tag.Tag, bool) {
-	name, err := tag.NormalizeName(body.Name)
+// parseTag 校验并组装标签；名字为空/超 32 字符时已写好 400 响应。
+// allowEmptyName 用于 PUT（部分更新：只改色时可以不传 name）；POST 必须给名字。
+func parseTag(w http.ResponseWriter, r *http.Request, body tagBody, allowEmptyName bool) (*tag.Tag, bool) {
+	name := strings.TrimSpace(body.Name)
+	if name == "" && allowEmptyName {
+		return &tag.Tag{BG: body.BG, FG: body.FG}, true
+	}
+	name, err := tag.NormalizeName(name)
 	if err != nil {
 		writeError(w, r, http.StatusBadRequest, err.Error(), nil)
 		return nil, false
