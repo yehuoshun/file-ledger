@@ -211,3 +211,50 @@ export function updateTag(id: string, input: TagInput): Promise<Tag> {
 export function deleteTag(id: string): Promise<void> {
   return request<void>(`${TAGS_BASE}/${id}`, { method: 'DELETE' })
 }
+
+// ── 运行配置（设置页）：config.json 的读写 ──
+// 后端 GET /api/config → 可展示配置（数据库密码永不返回，只给 hasPassword）
+// + restartRequired（改了要重启才生效的字段：port、database）。
+// PUT /api/config 是部分更新：只传要改的字段；database.password 留空 = 不改。
+// 校验失败 400 {"error":"…"}，由 request() 抛成 Error 供页面提示。
+
+export interface DatabaseConfig {
+  host: string
+  port: number
+  user: string
+  dbname: string
+  hasPassword: boolean
+}
+
+export interface Config {
+  host: string
+  port: number
+  default_drive: string
+  thumb_cache: string
+  database: DatabaseConfig
+  restartRequired: string[]
+}
+
+// 部分更新请求：不传/为 undefined 的字段不改；password 空串 = 不改
+export interface ConfigPatch {
+  port?: number
+  default_drive?: string
+  thumb_cache?: string
+  database?: {
+    host?: string
+    port?: number
+    user?: string
+    password?: string
+    dbname?: string
+  }
+}
+
+const CONFIG_BASE = '/api/config'
+
+export function getConfig(): Promise<Config> {
+  return request<Config>(CONFIG_BASE)
+}
+
+export function updateConfig(patch: ConfigPatch): Promise<Config> {
+  return request<Config>(CONFIG_BASE, { method: 'PUT', body: JSON.stringify(patch) })
+}
