@@ -135,8 +135,8 @@ export function useConfig() {
     saveError.value = null
     try {
       const updated = await updateConfig(p)
-      // 改了启动期才读取的字段 → 提示重启
-      restartPending.value = p.port !== undefined || p.database !== undefined
+      // 重启提示以后端实际改动为准（restartPending）：只改密码/盘符等不再误报
+      restartPending.value = (updated.restartPending ?? []).length > 0
       current.value = updated
       restartRequired.value = updated.restartRequired ?? []
       fill(updated)

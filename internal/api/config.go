@@ -9,7 +9,8 @@ import (
 
 // configView GET/PUT /api/config 的响应形状（可展示的配置）：
 //   - 数据库密码**永不回显**，只用 hasPassword 表示是否已设置；
-//   - restartRequired 列出改了之后要重启进程才生效的字段路径（port 与 database 段）。
+//   - restartRequired 列出「这些字段改了要重启进程才生效」的固定清单（port 与 database 段）；
+//   - restartPending 只出现在 PUT 响应里：本次保存实际改到的启动期字段（没改就是空），前端据此提示重启。
 type configView struct {
 	Host            string       `json:"host"`
 	Port            int          `json:"port"`
@@ -17,6 +18,7 @@ type configView struct {
 	ThumbCache      string       `json:"thumb_cache"`
 	Database        databaseView `json:"database"`
 	RestartRequired []string     `json:"restartRequired"`
+	RestartPending  []string     `json:"restartPending,omitempty"`
 }
 
 // databaseView database 段的可展示视图（不含密码）
@@ -54,7 +56,8 @@ func toView(c config.Config) configView {
 //	GET /api/config           读取（密码只回 hasPassword）
 //	PUT /api/config           部分更新（只传要改的字段；database.password 为空 = 不改）
 //
-// 保存成功后返回更新后的 GET 形状；字段不合法 400 {"error":中文}。
+// 保存成功后返回更新后的 GET 形状，另带 restartPending（本次改了哪些启动期字段）；
+// 字段不合法 400 {"error":中文}。
 func RegisterConfigRoutes(mux *http.ServeMux, store *config.Store) {
 	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, toView(store.Get()))
@@ -76,7 +79,10 @@ func RegisterConfigRoutes(mux *http.ServeMux, store *config.Store) {
 			}
 			return
 		}
-		writeJSON(w, http.StatusOK, toView(updated))
+		view := toView(updated.Config)
+		// 只回本次实际改到的启动期字段：只改密码/盘符时不该提示重启
+		view.RestartPending = updated.RestartRequired
+		writeJSON(w, http.StatusOK, view)
 	})
 }
 

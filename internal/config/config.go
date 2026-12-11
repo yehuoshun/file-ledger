@@ -138,23 +138,30 @@ func invalid(format string, args ...any) error {
 	return &ValidationError{Msg: fmt.Sprintf(format, args...)}
 }
 
-// Apply 校验并应用部分更新，成功后落盘并返回更新后的配置；
+// ApplyResult 一次保存的结果：更新后的配置 + 本次真正改动了哪些「重启才生效」的字段（port / database）。
+type ApplyResult struct {
+	Config
+	// RestartRequired 本次 patch 实际改到的启动期字段（只列改了的，没改就是空）
+	RestartRequired []string
+}
+
+// Apply 校验并应用部分更新，成功后落盘并返回结果；
 // 校验失败返回 *ValidationError，内存与文件都不变。
-func (s *Store) Apply(p Patch) (Config, error) {
+func (s *Store) Apply(p Patch) (ApplyResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	next := s.cfg
 	if p.Port != nil {
 		if *p.Port < 1 || *p.Port > 65535 {
-			return Config{}, invalid("端口需在 1..65535 之间")
+			return ApplyResult{}, invalid("端口需在 1..65535 之间")
 		}
 		next.Port = *p.Port
 	}
 	if p.DefaultDrive != nil {
 		drive := strings.ToUpper(strings.TrimSpace(*p.DefaultDrive))
 		if !drivePattern.MatchString(drive) {
-			return Config{}, invalid("挂载盘符格式应为 X:（如 Z:）")
+			return ApplyResult{}, invalid("挂载盘符格式应为 X:（如 Z:）")
 		}
 		next.DefaultDrive = drive
 	}
@@ -165,20 +172,20 @@ func (s *Store) Apply(p Patch) (Config, error) {
 		if db.Host != nil {
 			host := strings.TrimSpace(*db.Host)
 			if host == "" {
-				return Config{}, invalid("数据库主机不能为空")
+				return ApplyResult{}, invalid("数据库主机不能为空")
 			}
 			next.Database.Host = host
 		}
 		if db.Port != nil {
 			if *db.Port < 1 || *db.Port > 65535 {
-				return Config{}, invalid("数据库端口需在 1..65535 之间")
+				return ApplyResult{}, invalid("数据库端口需在 1..65535 之间")
 			}
 			next.Database.Port = *db.Port
 		}
 		if db.User != nil {
 			user := strings.TrimSpace(*db.User)
 			if user == "" {
-				return Config{}, invalid("数据库用户名不能为空")
+				return ApplyResult{}, invalid("数据库用户名不能为空")
 			}
 			next.Database.User = user
 		}
@@ -189,7 +196,7 @@ func (s *Store) Apply(p Patch) (Config, error) {
 		if db.DBName != nil {
 			name := strings.TrimSpace(*db.DBName)
 			if name == "" {
-				return Config{}, invalid("数据库名不能为空")
+				return ApplyResult{}, invalid("数据库名不能为空")
 			}
 			next.Database.DBName = name
 		}
@@ -199,9 +206,23 @@ func (s *Store) Apply(p Patch) (Config, error) {
 	s.cfg = next
 	if err := s.saveLocked(); err != nil {
 		s.cfg = prev
-		return Config{}, err
+		return ApplyResult{}, err
 	}
-	return next, nil
+	return ApplyResult{Config: next, RestartRequired: restartFields(prev, next)}, nil
+}
+
+// restartFields 比较保存前后，列出本次真正改动、且只在启动期读取的字段：
+// port（监听端口）与 database（连接串在启动时拼好）。
+// default_drive / thumb_cache 下一个请求就用新值，不需要重启，不进这个列表。
+func restartFields(before, after Config) []string {
+	out := make([]string, 0, 2)
+	if before.Port != after.Port {
+		out = append(out, "port")
+	}
+	if before.Database != after.Database {
+		out = append(out, "database")
+	}
+	return out
 }
 
 // decode 解析文件内容：已知字段盖在默认值上（缺字段走默认），未知字段记下来等保存时写回。

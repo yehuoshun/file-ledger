@@ -24,6 +24,7 @@ type configResp struct {
 	ThumbCache      string         `json:"thumb_cache"`
 	Database        map[string]any `json:"database"`
 	RestartRequired []string       `json:"restartRequired"`
+	RestartPending  []string       `json:"restartPending"`
 	raw             string
 }
 
@@ -156,6 +157,51 @@ func TestConfigPutPassword(t *testing.T) {
 	raw, _ := os.ReadFile(path)
 	if !strings.Contains(string(raw), `"s3cret"`) {
 		t.Fatalf("新密码未落盘:\n%s", raw)
+	}
+}
+
+// TestConfigPutRestartPending PUT 响应只回本次实际改到的启动期字段：
+// 盘符 / 缓存目录下一请求即用 → 空；端口、数据库连接参数（含密码）→ 对应字段；值没变 → 空。
+func TestConfigPutRestartPending(t *testing.T) {
+	ts, _ := setupConfig(t)
+
+	parse := func(body string) configResp {
+		t.Helper()
+		var got configResp
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatalf("解析 PUT 响应失败: %v, body=%s", err, body)
+		}
+		return got
+	}
+
+	// 只改盘符 / 缓存目录：下一请求即用，不用重启
+	if got := parse(putConfig(t, ts, `{"default_drive":"Y:","thumb_cache":"cache/thumbs"}`, http.StatusOK)); len(got.RestartPending) != 0 {
+		t.Fatalf("只改盘符/缓存 restartPending = %v, 期望空", got.RestartPending)
+	}
+	// 改监听端口：port
+	if got := parse(putConfig(t, ts, `{"port":19000}`, http.StatusOK)); strings.Join(got.RestartPending, ",") != "port" {
+		t.Fatalf("改端口 restartPending = %v, 期望 [port]", got.RestartPending)
+	}
+	// 改数据库连接参数：database
+	if got := parse(putConfig(t, ts, `{"database":{"host":"localhost","port":5544}}`, http.StatusOK)); strings.Join(got.RestartPending, ",") != "database" {
+		t.Fatalf("改数据库参数 restartPending = %v, 期望 [database]", got.RestartPending)
+	}
+	// 只改数据库密码：连接串里有密码，同样要重启
+	if got := parse(putConfig(t, ts, `{"database":{"password":"s3cret"}}`, http.StatusOK)); strings.Join(got.RestartPending, ",") != "database" {
+		t.Fatalf("只改密码 restartPending = %v, 期望 [database]", got.RestartPending)
+	}
+	// 同时改：两个都列出
+	body := putConfig(t, ts, `{"port":19001,"database":{"user":"admin"}}`, http.StatusOK)
+	if got := parse(body); strings.Join(got.RestartPending, ",") != "port,database" {
+		t.Fatalf("同时改 restartPending = %v, 期望 [port database]", got.RestartPending)
+	}
+	// 值没变（传了但与原值相同）：不算改动，不提示重启
+	if got := parse(putConfig(t, ts, `{"port":19001}`, http.StatusOK)); len(got.RestartPending) != 0 {
+		t.Fatalf("端口值未变 restartPending = %v, 期望空", got.RestartPending)
+	}
+	// GET 不带 restartPending（omitempty），restartRequired 仍固定列全量
+	if got := readConfig(t, ts); len(got.RestartPending) != 0 || strings.Join(got.RestartRequired, ",") != "port,database" {
+		t.Fatalf("GET restartPending/Required = %v/%v", got.RestartPending, got.RestartRequired)
 	}
 }
 

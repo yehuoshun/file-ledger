@@ -233,6 +233,8 @@ export interface Config {
   thumb_cache: string
   database: DatabaseConfig
   restartRequired: string[]
+  // 只有 PUT 响应会带：本次保存实际改到的启动期字段（port / database），空 = 不用重启
+  restartPending?: string[]
 }
 
 // 部分更新请求：不传/为 undefined 的字段不改；password 空串 = 不改
