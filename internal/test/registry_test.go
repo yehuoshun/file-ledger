@@ -62,6 +62,24 @@ func (m *mockStore) checkParent(parentID *string) error {
 	return nil
 }
 
+// checkParentCycle 与真实 Store 同口径：新父级不能是自己或自己的子孙
+func (m *mockStore) checkParentCycle(id string, parentID *string) error {
+	if parentID == nil || *parentID == "" {
+		return nil
+	}
+	for cur := *parentID; cur != ""; {
+		if cur == id {
+			return registry.ErrParentCycle
+		}
+		item, ok := m.items[cur]
+		if !ok || item.ParentID == nil {
+			break
+		}
+		cur = *item.ParentID
+	}
+	return nil
+}
+
 func (m *mockStore) List(_ context.Context) ([]registry.Entry, error) {
 	out := make([]registry.Entry, 0, len(m.items))
 	for _, e := range m.items {
@@ -154,6 +172,9 @@ func (m *mockStore) Update(_ context.Context, id string, e *registry.Entry) (*re
 		return nil, registry.ErrNotFound
 	}
 	if err := m.checkParent(e.ParentID); err != nil {
+		return nil, err
+	}
+	if err := m.checkParentCycle(id, e.ParentID); err != nil {
 		return nil, err
 	}
 	if m.aliasTaken(e.ParentID, e.Alias, id) {
@@ -449,6 +470,33 @@ func TestRegistryParentValidation(t *testing.T) {
 	if created.ParentID != nil {
 		t.Fatalf("parentId 空串入库后 = %q, 期望顶层（nil）", *created.ParentID)
 	}
+}
+
+// TestRegistryParentCycle 成环校验：父级不能是自己，也不能是自己的子孙（400），合法层级照常
+func TestRegistryParentCycle(t *testing.T) {
+	ts := setup(t, newMockStore())
+
+	root := postEntry(t, ts.URL, `{"alias":"root","isDir":true,"paths":[]}`)
+	child := postEntry(t, ts.URL, `{"alias":"child","isDir":true,"parentId":"`+root.ID+`","paths":[]}`)
+	grand := postEntry(t, ts.URL, `{"alias":"grand","isDir":true,"parentId":"`+child.ID+`","paths":[]}`)
+
+	const cycleMsg = "父条目不能是自己或自己的子级"
+	for _, tc := range []struct{ name, parent string }{
+		{"父级=自己", root.ID},
+		{"父级=直接子级", child.ID},
+		{"父级=孙级", grand.ID},
+	} {
+		if msg := doJSONErr(t, "PUT", ts.URL+"/api/registry/"+root.ID,
+			`{"alias":"root","isDir":true,"parentId":"`+tc.parent+`","paths":[]}`, http.StatusBadRequest); msg != cycleMsg {
+			t.Fatalf("%s = %q, 期望 %q", tc.name, msg, cycleMsg)
+		}
+	}
+
+	// 合法：孙级挪到根下、子级改成顶层（不在自己的祖先链上）
+	doJSON(t, "PUT", ts.URL+"/api/registry/"+grand.ID,
+		`{"alias":"grand","isDir":true,"parentId":"`+root.ID+`","paths":[]}`).Body.Close()
+	doJSON(t, "PUT", ts.URL+"/api/registry/"+child.ID,
+		`{"alias":"child","isDir":true,"paths":[]}`).Body.Close()
 }
 
 // TestRegistryAliasPerParent 别名同一父级下唯一：不同文件夹可同名，同一文件夹重名 409，顶层与子级互不影响

@@ -45,6 +45,7 @@ var (
 	ErrNotFound       = errors.New("条目不存在")
 	ErrAliasTaken     = errors.New("别名已存在")
 	ErrParentNotFound = errors.New("父条目不存在")
+	ErrParentCycle    = errors.New("父条目不能是自己或自己的子级")
 )
 
 // Validate 业务校验：别名必填唯一（唯一由 DB 约束兜底）、路径数组非空、每项类型合法且路径非空。

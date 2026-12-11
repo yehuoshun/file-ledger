@@ -103,12 +103,15 @@ func (s *Store) Create(ctx context.Context, e *Entry) (*Entry, error) {
 	return created, nil
 }
 
-// Update 按 id 更新；返回更新后的条目；父条目必须存在
+// Update 按 id 更新；返回更新后的条目；父条目必须存在且不能成环（不能挂到自己或自己的子孙下）
 func (s *Store) Update(ctx context.Context, id string, e *Entry) (*Entry, error) {
 	if !IsUUIDText(id) {
 		return nil, ErrNotFound
 	}
 	if err := s.checkParent(ctx, e.ParentID); err != nil {
+		return nil, err
+	}
+	if err := s.checkParentCycle(ctx, id, e.ParentID); err != nil {
 		return nil, err
 	}
 	tags, err := marshalJSONB(e.Tags)
@@ -175,6 +178,33 @@ func (s *Store) checkParent(ctx context.Context, parentID *string) error {
 	}
 	if !exists {
 		return ErrParentNotFound
+	}
+	return nil
+}
+
+// checkParentCycle 成环校验：新父级不能是自己，也不能是自己的子孙（parentId 为空=顶层，跳过）。
+// 用递归 CTE 从新父级向上追溯祖先链，途中遇到 id 即成环；深度上限兜住脏数据里已有的环。
+func (s *Store) checkParentCycle(ctx context.Context, id string, parentID *string) error {
+	if parentID == nil || *parentID == "" {
+		return nil
+	}
+	if *parentID == id {
+		return ErrParentCycle
+	}
+	var cycle bool
+	if err := s.conn.QueryRow(ctx, `
+		WITH RECURSIVE ancestors(id, parent_id, depth) AS (
+			SELECT id, parent_id, 1 FROM registry WHERE id = $1
+			UNION ALL
+			SELECT r.id, r.parent_id, a.depth + 1
+			FROM registry r JOIN ancestors a ON r.id = a.parent_id
+			WHERE a.depth < 1000
+		)
+		SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = $2)`, *parentID, id).Scan(&cycle); err != nil {
+		return fmt.Errorf("校验父级层级失败: %w", err)
+	}
+	if cycle {
+		return ErrParentCycle
 	}
 	return nil
 }
