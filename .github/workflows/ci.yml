@@ -1,0 +1,79 @@
+name: CI
+
+# 测试统一在 GitHub Actions 跑：
+# - 后端：gofmt / go vet / go test（含 PostgreSQL 集成测试，验证 schema 迁移与巡检字段读写）/ go build
+# - 前端：npm ci + vue-tsc 类型检查 + vite 构建（web/dist 入库，构建结果不提交）
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Go 后端（测试 + 构建）
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: file_ledger_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d file_ledger_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # internal/registry 的 PostgreSQL 集成测试只有设置此变量才执行，本地默认跳过
+      FILE_LEDGER_TEST_DSN: postgres://postgres:postgres@127.0.0.1:5432/file_ledger_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: gofmt 检查
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "以下文件未 gofmt："
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test（单元测试 + PostgreSQL 集成测试）
+        run: go test -race -count=1 ./...
+
+      - name: go build
+        run: go build ./...
+
+  frontend:
+    name: 前端（类型检查 + 构建）
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 类型检查 + 构建（vue-tsc -b && vite build）
+        run: npm run build
