@@ -55,7 +55,7 @@ cd ..; .\build.ps1           # 编译到 D:\Development\build\file-ledger\file-l
 
 测试统一在 GitHub Actions 运行（`.github/workflows/ci.yml`），推送到任意分支或开 PR 自动触发：
 
-- 后端：`gofmt` 检查、`go vet ./...`、`go test -race -count=1 ./...`、`go build ./...`；CI 起 `postgres:16` 服务并设置 `FILE_LEDGER_TEST_DSN`，运行 `internal/registry/pg_integration_test.go` 验证 schema 幂等迁移与巡检字段读写（本地不设该环境变量时自动跳过）
+- 后端：`gofmt` 检查、`go vet ./...`、`go test -race -count=1 ./...`、`go build ./...`；CI 起 `postgres:16` 服务并设置 `FILE_LEDGER_TEST_DSN`，运行 `internal/registry/pg_integration_test.go` 验证 schema 幂等迁移与巡检字段读写（本地不设该环境变量时自动跳过）；另有 `windows-latest` job 跑 `go vet`/`go test`/`go build`，覆盖盘符在线探测等 Windows 专属测试（非 Windows 平台跳盘符测试）
 - 前端：Node 22、`npm ci`、`npm run build`（`vue-tsc -b && vite build`）
 
 本地只跑构建、不跑测试也可以（`web/dist` 需要入库供 `go:embed`）：`cd web && npm run build`。
