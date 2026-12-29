@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -27,6 +28,9 @@ type driveResp struct {
 // currentDrive 返回测试临时目录所在盘符（形如 "D:"）
 func currentDrive(t *testing.T) string {
 	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Skip("盘符测试仅在 Windows 跑（Linux CI 跳过，Windows job 覆盖）")
+	}
 	v := filepath.VolumeName(t.TempDir())
 	if len(v) != 2 || v[1] != ':' {
 		t.Fatalf("拿不到盘符（VolumeName=%q）", v)
