@@ -57,6 +57,27 @@ jobs:
       - name: go build
         run: go build ./...
 
+  backend-windows:
+    name: Go 后端（Windows 测试）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go vet
+        run: go vet ./...
+
+      # 不设置 FILE_LEDGER_TEST_DSN：PostgreSQL 集成测试自动跳过；Windows 专属测试（盘符在线探测）在此覆盖
+      - name: go test（Windows）
+        run: go test -count=1 ./...
+
+      - name: go build
+        run: go build ./...
+
   frontend:
     name: 前端（类型检查 + 构建）
     runs-on: ubuntu-latest
