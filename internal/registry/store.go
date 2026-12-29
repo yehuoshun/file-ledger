@@ -94,6 +94,9 @@ func (s *Store) Create(ctx context.Context, e *Entry) (*Entry, error) {
 	if err != nil {
 		return nil, err
 	}
+	if e.Paths == nil {
+		e.Paths = []Path{} // 空路径统一落成 []，避免 nil 序列化成 jsonb null
+	}
 	paths, err := marshalJSONB(e.Paths)
 	if err != nil {
 		return nil, err
@@ -128,6 +131,9 @@ func (s *Store) Update(ctx context.Context, id string, e *Entry) (*Entry, error)
 	tags, err := marshalJSONB(e.Tags)
 	if err != nil {
 		return nil, err
+	}
+	if e.Paths == nil {
+		e.Paths = []Path{} // 空路径统一落成 []，避免 nil 序列化成 jsonb null
 	}
 	paths, err := marshalJSONB(e.Paths)
 	if err != nil {

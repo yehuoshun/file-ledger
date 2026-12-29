@@ -53,7 +53,7 @@ func (c *Checker) probe(ctx context.Context, drives []string) []fsx.DriveStatus 
 // ListForCheck 取出所有带路径的条目（巡检范围）；按别名排序，结果稳定
 func (s *Store) ListForCheck(ctx context.Context) ([]Entry, error) {
 	rows, err := s.conn.Query(ctx,
-		"SELECT "+entryCols+" FROM registry WHERE jsonb_array_length(paths) > 0 ORDER BY alias, id")
+		"SELECT "+entryCols+" FROM registry WHERE jsonb_typeof(paths) = 'array' AND jsonb_array_length(paths) > 0 ORDER BY alias, id")
 	if err != nil {
 		return nil, fmt.Errorf("查询待巡检条目失败: %w", err)
 	}
