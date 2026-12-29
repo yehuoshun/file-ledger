@@ -52,7 +52,20 @@ jobs:
         run: go vet ./...
 
       - name: go test（单元测试 + PostgreSQL 集成测试）
-        run: go test -race -count=1 ./...
+        shell: bash
+        run: |
+          set +e
+          go test -race -count=1 ./... > test.log 2>&1
+          status=$?
+          cat test.log
+          if [ "$status" -ne 0 ]; then
+            grep -E '^(--- FAIL|FAIL|panic:|\s+\S+\.go:[0-9]+:)' test.log | head -40 | while IFS= read -r line; do
+              line=${line//%/%25}
+              line=${line//$'\r'/%0D}
+              echo "::error title=go test::$line"
+            done
+          fi
+          exit "$status"
 
       - name: go build
         run: go build ./...
@@ -73,7 +86,18 @@ jobs:
 
       # 不设置 FILE_LEDGER_TEST_DSN：PostgreSQL 集成测试自动跳过；Windows 专属测试（盘符在线探测）在此覆盖
       - name: go test（Windows）
-        run: go test -count=1 ./...
+        shell: pwsh
+        run: |
+          $out = & go test -count=1 ./... 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $out | Select-String -Pattern '^(--- FAIL|FAIL\s|panic:|\s+\S+\.go:\d+:)' | Select-Object -First 40 | ForEach-Object {
+              $line = $_.Line -replace '%','%25' -replace '\r','%0D'
+              Write-Host "::error title=go test::$line"
+            }
+          }
+          exit $code
 
       - name: go build
         run: go build ./...
