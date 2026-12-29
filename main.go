@@ -67,10 +67,11 @@ func main() {
 	store := registry.NewStore(conn)
 	tagStore := tag.NewStore(conn)
 	mux := http.NewServeMux()
-	api.RegisterTagRoutes(mux, tagStore)             // 标签字典（由数据库管理）
-	api.RegisterRegistryRoutes(mux, store, tagStore) // 条目保存时自动登记标签
-	api.RegisterFSRoutes(mux)                        // 步骤4 目录浏览（只读）
-	api.RegisterConfigRoutes(mux, cfgStore)          // 设置页：配置读取/保存（GET/PUT /api/config）
+	api.RegisterTagRoutes(mux, tagStore)                     // 标签字典（由数据库管理）
+	api.RegisterRegistryRoutes(mux, store, tagStore)         // 条目保存时自动登记标签
+	api.RegisterCheckRoutes(mux, registry.NewChecker(store)) // 路径巡检：只读核对台账路径是否还在
+	api.RegisterFSRoutes(mux)                                // 步骤4 目录浏览（只读）
+	api.RegisterConfigRoutes(mux, cfgStore)                  // 设置页：配置读取/保存（GET/PUT /api/config）
 	mux.Handle("/", SPAHandler())
 
 	// 请求日志中间件（只记 /api/*）

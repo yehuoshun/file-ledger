@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS registry (
     note        text        NOT NULL DEFAULT '',
     tags        jsonb       NOT NULL DEFAULT '[]'::jsonb,
     paths       jsonb       NOT NULL DEFAULT '[]'::jsonb,
+    check_status text       NOT NULL DEFAULT '',
+    path_checks  jsonb      NOT NULL DEFAULT '[]'::jsonb,
+    checked_at   timestamptz NULL,
     created_at  timestamptz NOT NULL DEFAULT now(),
     updated_at  timestamptz NOT NULL DEFAULT now(),
 
@@ -48,6 +51,11 @@ CREATE TABLE IF NOT EXISTS registry (
 
 -- 幂等迁移：老库补 parent_id（Windows 式文件夹树，根级为 NULL）
 ALTER TABLE registry ADD COLUMN IF NOT EXISTS parent_id uuid NULL REFERENCES registry(id) ON DELETE CASCADE;
+
+-- 幂等迁移（路径巡检）：条目级状态、逐路径结果、上次巡检时间；未巡检时为空
+ALTER TABLE registry ADD COLUMN IF NOT EXISTS check_status text NOT NULL DEFAULT '';
+ALTER TABLE registry ADD COLUMN IF NOT EXISTS path_checks jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE registry ADD COLUMN IF NOT EXISTS checked_at timestamptz NULL;
 
 -- 幂等迁移（2026-12-12）：别名唯一性从「全局唯一」改为「同一父级下唯一」（老板 2026-12-11 定）。
 -- 先删旧约束/旧索引（老库可能只有约束，或只有索引），再建 (COALESCE(parent_id,'…0'), alias) 唯一索引：
@@ -71,6 +79,9 @@ COMMENT ON COLUMN registry.size IS '大小（人类可读文本，如 1.2 GB）'
 COMMENT ON COLUMN registry.note IS '描述/备注';
 COMMENT ON COLUMN registry.tags IS '标签数组（jsonb）';
 COMMENT ON COLUMN registry.paths IS '路径数组（jsonb）：[{type: local|mount|virtual, path}]，支持多备份';
+COMMENT ON COLUMN registry.check_status IS '路径巡检结果（条目级）：ok/partial/missing/offline/unverified；空=未巡检';
+COMMENT ON COLUMN registry.path_checks IS '逐路径巡检结果（jsonb）：[{type,path,status,reason}]';
+COMMENT ON COLUMN registry.checked_at IS '上次路径巡检时间（NULL=未巡检；路径变更时清空）';
 COMMENT ON COLUMN registry.created_at IS '创建时间（自动）';
 COMMENT ON COLUMN registry.updated_at IS '更新时间（自动维护）';
 

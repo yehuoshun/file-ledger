@@ -19,17 +19,61 @@ type Path struct {
 
 // Entry 台账条目（JSON 字段与前端 web/src/views/Cloud.vue 对齐）
 // ParentID 为空 = 顶层；非空 = 挂在某个虚拟文件夹下（Windows 式层级）
+// Check* 为路径巡检结果（只读字段，由巡检接口写入；路径变更时清空重算）
 type Entry struct {
-	ID        string   `json:"id"`
-	Alias     string   `json:"alias"`
-	ParentID  *string  `json:"parentId,omitempty"`
-	IsDir     bool     `json:"isDir"`
-	Size      string   `json:"size"`
-	Note      string   `json:"note"`
-	Tags      []string `json:"tags"`
-	Paths     []Path   `json:"paths"`
-	CreatedAt string   `json:"createdAt,omitempty"`
-	UpdatedAt string   `json:"updatedAt,omitempty"`
+	ID          string      `json:"id"`
+	Alias       string      `json:"alias"`
+	ParentID    *string     `json:"parentId,omitempty"`
+	IsDir       bool        `json:"isDir"`
+	Size        string      `json:"size"`
+	Note        string      `json:"note"`
+	Tags        []string    `json:"tags"`
+	Paths       []Path      `json:"paths"`
+	CheckStatus string      `json:"checkStatus,omitempty"`
+	PathChecks  []PathCheck `json:"pathChecks,omitempty"`
+	CheckedAt   string      `json:"checkedAt,omitempty"`
+	CreatedAt   string      `json:"createdAt,omitempty"`
+	UpdatedAt   string      `json:"updatedAt,omitempty"`
+}
+
+// 路径巡检状态（条目级）：存在 / 部分缺失 / 缺失 / 盘符离线 / 无法核对
+const (
+	CheckStatusOK         = "ok"
+	CheckStatusPartial    = "partial"
+	CheckStatusMissing    = "missing"
+	CheckStatusOffline    = "offline"
+	CheckStatusUnverified = "unverified"
+)
+
+// 单条路径巡检状态
+const (
+	PathStatusOK         = "ok"
+	PathStatusMissing    = "missing"
+	PathStatusOffline    = "offline"
+	PathStatusUnverified = "unverified"
+	PathStatusError      = "error"
+)
+
+// ReasonVirtual 虚拟路径只存在于网盘/客户端里，本机无法核对，统一记为 unverified
+const ReasonVirtual = "虚拟路径无法在本机核对"
+
+// PathCheck 单条路径的巡检结果（存在性检查，只读 os.Stat，不动文件）
+type PathCheck struct {
+	Type   string `json:"type"`
+	Path   string `json:"path"`
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// CheckSummary 一次全量巡检的汇总（POST /api/registry/check 响应）
+type CheckSummary struct {
+	Checked    int    `json:"checked"`
+	OK         int    `json:"ok"`
+	Partial    int    `json:"partial"`
+	Missing    int    `json:"missing"`
+	Offline    int    `json:"offline"`
+	Unverified int    `json:"unverified"`
+	CheckedAt  string `json:"checkedAt"`
 }
 
 // FolderRef 文件夹轻量引用：前端建树/面包屑/子条目计数只用到 id、别名、父级，
