@@ -38,7 +38,7 @@ func TestSPAHandler(t *testing.T) {
 		{"根路径", "/", 200, "text/html"},
 		{"history 路由 /cloud", "/cloud", 200, "text/html"},
 		{"history 路由 /settings", "/settings", 200, "text/html"},
-		{"静态资源", firstAsset(t), 200, "text/javascript"},
+		{"静态资源", firstAsset(t), 200, "javascript"},
 		{"API 未注册路径 404", "/api/unknown", 404, "application/json"},
 	}
 	for _, c := range cases {
@@ -49,8 +49,14 @@ func TestSPAHandler(t *testing.T) {
 			if rec.Code != c.wantStatus {
 				t.Fatalf("状态码 = %d, 期望 %d", rec.Code, c.wantStatus)
 			}
-			if c.wantCT != "" && !strings.HasPrefix(rec.Header().Get("Content-Type"), c.wantCT) {
-				t.Fatalf("Content-Type = %q, 期望前缀 %q", rec.Header().Get("Content-Type"), c.wantCT)
+			ct := rec.Header().Get("Content-Type")
+			if c.wantCT == "javascript" {
+				// .js 的标准 MIME 有两种；Windows 注册表可能返回 application/javascript
+				if !strings.HasPrefix(ct, "text/javascript") && !strings.HasPrefix(ct, "application/javascript") {
+					t.Fatalf("Content-Type = %q, 期望 text/javascript 或 application/javascript", ct)
+				}
+			} else if c.wantCT != "" && !strings.HasPrefix(ct, c.wantCT) {
+				t.Fatalf("Content-Type = %q, 期望前缀 %q", ct, c.wantCT)
 			}
 		})
 	}
