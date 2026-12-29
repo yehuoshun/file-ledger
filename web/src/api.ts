@@ -17,8 +17,34 @@ export interface Entry {
   note: string
   tags: string[]
   paths: Path[]
+  /** 路径巡检结果（只读，由巡检接口写入；路径变更后清空） */
+  checkStatus?: CheckStatus
+  pathChecks?: PathCheck[]
+  checkedAt?: string
   createdAt?: string
   updatedAt?: string
+}
+
+// 路径巡检：条目级状态 / 单路径状态
+export type CheckStatus = 'ok' | 'partial' | 'missing' | 'offline' | 'unverified'
+export type PathCheckStatus = 'ok' | 'missing' | 'offline' | 'unverified' | 'error'
+
+export interface PathCheck {
+  type: PathType
+  path: string
+  status: PathCheckStatus
+  reason?: string
+}
+
+// 一次全量巡检的汇总（POST /api/registry/check）
+export interface CheckSummary {
+  checked: number
+  ok: number
+  partial: number
+  missing: number
+  offline: number
+  unverified: number
+  checkedAt: string
 }
 
 export interface EntryForm {
@@ -104,6 +130,15 @@ export function updateEntry(id: string, form: EntryForm): Promise<Entry> {
 
 export function deleteEntry(id: string): Promise<void> {
   return request<void>(`${BASE}/${id}`, { method: 'DELETE' })
+}
+
+// ── 路径巡检（只读核对台账路径是否还在，不删条目、不动文件）──
+export function checkAllPaths(): Promise<CheckSummary> {
+  return request<CheckSummary>(`${BASE}/check`, { method: 'POST' })
+}
+
+export function checkEntryPath(id: string): Promise<Entry> {
+  return request<Entry>(`${BASE}/${id}/check`, { method: 'POST' })
 }
 
 // ── 本地文件系统浏览（批次步骤4）：只读目录列表 ──

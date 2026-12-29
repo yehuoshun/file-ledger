@@ -70,6 +70,33 @@
         </template>
       </el-table-column>
 
+      <el-table-column label="状态" width="108" align="center">
+        <template #default="{ row }">
+          <span v-if="!row.paths?.length" class="muted">--</span>
+          <span v-else-if="checkingId === row.id" class="muted">核对中…</span>
+          <el-tooltip v-else placement="top" :show-after="200">
+            <template #content>
+              <div class="check-tip">
+                <div v-for="(c, i) in row.pathChecks || []" :key="i">
+                  {{ pathCheckLabel(c.status) }} · {{ c.path }}
+                  <span v-if="c.reason">（{{ c.reason }}）</span>
+                </div>
+                <div v-if="row.checkedAt" class="check-tip-time">上次核对：{{ formatCheckedAt(row.checkedAt) }}</div>
+                <div class="check-tip-time">点击徽标重新核对</div>
+              </div>
+            </template>
+            <el-tag
+              :type="checkTagType(row.checkStatus)"
+              size="small"
+              class="check-tag"
+              @click.stop="onCheckClick(row)"
+            >
+              {{ checkLabel(row.checkStatus) }}
+            </el-tag>
+          </el-tooltip>
+        </template>
+      </el-table-column>
+
       <el-table-column label="大小" width="90" align="right">
         <template #default="{ row }">
           <span>{{ row.size || '--' }}</span>
@@ -106,10 +133,11 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { Aim, FolderOpened } from '@element-plus/icons-vue'
 import { PATH_TYPE_LABEL, PATH_TYPE_TAG } from '../../constants/pathTypes'
+import { CHECK_STATUS_LABEL, CHECK_STATUS_TAG, PATH_CHECK_LABEL } from '../../constants/checkStatus'
 import { useTags } from '../../composables/useTags'
 import { useDriveStatus } from '../../composables/useDriveStatus'
 import { canBrowsePath, driveOf } from '../../utils/paths'
-import type { Entry, Path } from '../../api'
+import type { CheckStatus, Entry, Path, PathCheckStatus } from '../../api'
 
 // 台账列表（云盘 = 滚动加载）：只负责展示与抛事件，数据与分页由父级/composable 管
 const props = withDefaults(
@@ -120,12 +148,15 @@ const props = withDefaults(
     total?: number
     hasMore?: boolean
     emptyText?: string
+    /** 正在单条核对的条目 id（空 = 没有） */
+    checkingId?: string
   }>(),
   {
     loadingMore: false,
     total: 0,
     hasMore: false,
     emptyText: '空文件夹，点右上角「+ 新增」添加条目',
+    checkingId: '',
   },
 )
 
@@ -133,6 +164,7 @@ const emit = defineEmits<{
   'row-dblclick': [Entry]
   edit: [Entry]
   delete: [Entry]
+  check: [Entry]
   browse: [string]
   'copy-path': [string]
   reveal: [string]
@@ -148,6 +180,29 @@ const showFooter = computed(() => props.rows.length > 0 || props.loadingMore)
 
 function onRowDblclick(row: Entry) {
   emit('row-dblclick', row)
+}
+
+// ── 路径巡检状态（只展示 + 抛 check 事件，请求与提示在页面）──
+function onCheckClick(row: Entry) {
+  emit('check', row)
+}
+
+// el-table 的插槽 row 是 any，索引常量的地方收口成按字符串取值的函数
+function checkLabel(status?: string): string {
+  return CHECK_STATUS_LABEL[(status || '') as CheckStatus | ''] ?? '未巡检'
+}
+
+function checkTagType(status?: string): 'success' | 'warning' | 'danger' | 'info' {
+  return CHECK_STATUS_TAG[(status || '') as CheckStatus | ''] ?? 'info'
+}
+
+function pathCheckLabel(status?: string): string {
+  return PATH_CHECK_LABEL[(status || '') as PathCheckStatus] ?? status ?? '未知'
+}
+
+function formatCheckedAt(iso: string): string {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('zh-CN', { hour12: false })
 }
 
 function onScroll(e: Event) {
@@ -272,6 +327,9 @@ watch(
 .path-tag.clickable { cursor: pointer; }
 .path-tag.clickable:hover { opacity: 0.85; }
 .browse-btn { padding: 0 2px; }
+.check-tag { cursor: pointer; }
+.check-tip { line-height: 1.7; max-width: 520px; word-break: break-all; }
+.check-tip-time { color: var(--el-color-info); font-size: 12px; }
 /* 盘符在线状态点：绿=在线，红=离线（未知不显示） */
 .drive-dot {
   display: inline-block;
