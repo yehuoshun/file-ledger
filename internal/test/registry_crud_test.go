@@ -1,0 +1,146 @@
+package test
+
+import (
+	"testing"
+
+	"encoding/json"
+	"file-ledger/internal/registry"
+	"net/http"
+)
+
+func TestCRUDFlow(t *testing.T) {
+	ts := setup(t, newMockStore())
+
+	resp := doJSON(t, "GET", ts.URL+"/api/registry", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET 空列表 = %d, 期望 200", resp.StatusCode)
+	}
+	var empty listEntry
+	if err := json.NewDecoder(resp.Body).Decode(&empty); err != nil {
+		t.Fatalf("解析列表失败: %v", err)
+	}
+	resp.Body.Close()
+	if len(empty.Items) != 0 || empty.Total != 0 {
+		t.Fatalf("空列表 = %+v, 期望 items 空、total 0", empty)
+	}
+
+	resp = doJSON(t, "POST", ts.URL+"/api/registry", validEntry())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST = %d, 期望 201", resp.StatusCode)
+	}
+	var created registry.Entry
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		t.Fatalf("解析新增响应失败: %v", err)
+	}
+	resp.Body.Close()
+	if created.ID == "" || created.Alias != "文档" {
+		t.Fatalf("新增返回异常: %+v", created)
+	}
+
+	resp = doJSON(t, "PUT", ts.URL+"/api/registry/"+created.ID,
+		`{"alias":"文档改","isDir":true,"size":"","note":"","tags":[],"paths":[{"type":"mount","path":"Z:"}]}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT = %d, 期望 200", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	resp = doJSON(t, "DELETE", ts.URL+"/api/registry/"+created.ID, "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE = %d, 期望 204", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	resp = doJSON(t, "DELETE", ts.URL+"/api/registry/"+created.ID, "")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("重复删除 = %d, 期望 404", resp.StatusCode)
+	}
+	resp.Body.Close()
+}
+
+func TestValidation(t *testing.T) {
+	ts := setup(t, newMockStore())
+
+	cases := []struct {
+		name string
+		body string
+		want int
+	}{
+		{"别名空", `{"alias":"","paths":[{"type":"local","path":"D:\\x"}]}`, 400},
+		{"文件无路径", `{"alias":"x","isDir":false,"paths":[]}`, 400},
+		{"类型非法", `{"alias":"x","paths":[{"type":"ftp","path":"D:\\x"}]}`, 400},
+		{"路径空串", `{"alias":"x","paths":[{"type":"local","path":""}]}`, 400},
+		{"非 JSON", `not-json`, 400},
+		{"文件夹无路径合法", `{"alias":"游戏","isDir":true,"paths":[]}`, 201},
+		{"标签超长", `{"alias":"x","isDir":true,"tags":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"paths":[]}`, 400},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			resp := doJSON(t, "POST", ts.URL+"/api/registry", c.body)
+			if resp.StatusCode != c.want {
+				t.Fatalf("状态码 = %d, 期望 %d", resp.StatusCode, c.want)
+			}
+			resp.Body.Close()
+		})
+	}
+}
+
+func TestAliasConflict(t *testing.T) {
+	ts := setup(t, newMockStore())
+
+	resp := doJSON(t, "POST", ts.URL+"/api/registry", validEntry())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("首次新增 = %d, 期望 201", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	resp = doJSON(t, "POST", ts.URL+"/api/registry", validEntry())
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("重名 = %d, 期望 409", resp.StatusCode)
+	}
+	resp.Body.Close()
+}
+
+// TestEntrySaveEnsuresTags 保存条目时自动登记标签，且收到的是归一后的标签（trim/去空/去重）
+func TestEntrySaveEnsuresTags(t *testing.T) {
+	reg := newMockRegistrar()
+	ts := setupWith(t, newMockStore(), reg)
+
+	body := `{"alias":"项目文档","isDir":true,"tags":[" 工作 ","","工作","文档"," 文档 "],"paths":[{"type":"local","path":"D:\\docs"}]}`
+	resp := doJSON(t, "POST", ts.URL+"/api/registry", body)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST = %d, 期望 201", resp.StatusCode)
+	}
+	var created registry.Entry
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		t.Fatalf("解析新增响应失败: %v", err)
+	}
+	resp.Body.Close()
+
+	want := []string{"工作", "文档"}
+	if len(reg.calls) != 1 {
+		t.Fatalf("Ensure 调用次数 = %d, 期望 1", len(reg.calls))
+	}
+	if len(reg.calls[0]) != len(want) || reg.calls[0][0] != want[0] || reg.calls[0][1] != want[1] {
+		t.Fatalf("Ensure 收到 %v, 期望 %v", reg.calls[0], want)
+	}
+	if len(created.Tags) != len(want) || created.Tags[0] != want[0] || created.Tags[1] != want[1] {
+		t.Fatalf("新增返回的 tags = %v, 期望 %v", created.Tags, want)
+	}
+
+	// PUT 同样先登记标签
+	resp = doJSON(t, "PUT", ts.URL+"/api/registry/"+created.ID,
+		`{"alias":"项目文档","isDir":true,"tags":[" 重要 ","重要","  "],"paths":[{"type":"mount","path":"Z:"}]}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT = %d, 期望 200", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	if len(reg.calls) != 2 {
+		t.Fatalf("PUT 后 Ensure 调用次数 = %d, 期望 2", len(reg.calls))
+	}
+	if len(reg.calls[1]) != 1 || reg.calls[1][0] != "重要" {
+		t.Fatalf("PUT 后 Ensure 收到 %v, 期望 [重要]", reg.calls[1])
+	}
+}
+
+// TestRegistryNonUUIDID 非 UUID 的路径 id 按「不存在」处理：PUT/DELETE → 404，而不是 500
