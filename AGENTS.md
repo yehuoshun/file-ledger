@@ -64,6 +64,7 @@ Windows 本地「文件台账」工具：单 exe（Go 后端 + go:embed 内嵌 V
 
 ## 5. 验证门槛（提交前自己先跑）
 
+- 文件行数上限与拆分约定见 `Agent.md`：仓库内每个代码文件和 Markdown 文件均不得超过 300 行，超出时按职责拆分，门面保留原公开名；自检命令在 `Agent.md` 中
 - 后端：`go build ./...`、`go vet ./...`、`go test ./...` 全绿；`gofmt` 干净
 - 前端：`cd web && npm run build`（含 `vue-tsc` 类型检查）
 - 有 UI 行为改动：重建 exe 后实测（curl 首页 200 + 内嵌 bundle hash 与新 dist 一致 + 相关接口 200）
